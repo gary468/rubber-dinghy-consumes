@@ -42,14 +42,14 @@ ns.SPEC_BY_TREE = {
 -- Raid buffs. who = classes that give it; for = which specs want it:
 --   "all", "mana" (anyone with a mana bar), "physical" (melee/hunter), "nottank".
 ns.RAID_BUFFS = {
-  { label = "Arcane Intellect", names = { "Arcane Intellect", "Arcane Brilliance" }, who = "MAGE", cast = "Arcane Intellect", want = "mana" },
-  { label = "Fortitude", names = { "Power Word: Fortitude", "Prayer of Fortitude" }, who = "PRIEST", cast = "Power Word: Fortitude", want = "all" },
-  { label = "Spirit", names = { "Divine Spirit", "Prayer of Spirit" }, who = "PRIEST", cast = "Divine Spirit", want = "mana" },
-  { label = "Gift of the Wild", names = { "Mark of the Wild", "Gift of the Wild" }, who = "DRUID", cast = "Mark of the Wild", want = "all" },
-  { label = "Blessing of Kings", names = { "Blessing of Kings", "Greater Blessing of Kings" }, who = "PALADIN", cast = "Blessing of Kings", want = "all" },
-  { label = "Blessing of Wisdom", names = { "Blessing of Wisdom", "Greater Blessing of Wisdom" }, who = "PALADIN", cast = "Blessing of Wisdom", want = "mana" },
-  { label = "Blessing of Might", names = { "Blessing of Might", "Greater Blessing of Might" }, who = "PALADIN", cast = "Blessing of Might", want = "physical" },
-  { label = "Blessing of Salvation", names = { "Blessing of Salvation", "Greater Blessing of Salvation" }, who = "PALADIN", cast = "Blessing of Salvation", want = "nottank" },
+  { label = "Arcane Intellect", icon = 1459, names = { "Arcane Intellect", "Arcane Brilliance" }, who = "MAGE", cast = "Arcane Intellect", want = "mana" },
+  { label = "Fortitude", icon = 1243, names = { "Power Word: Fortitude", "Prayer of Fortitude" }, who = "PRIEST", cast = "Power Word: Fortitude", want = "all" },
+  { label = "Spirit", icon = 14752, names = { "Divine Spirit", "Prayer of Spirit" }, who = "PRIEST", cast = "Divine Spirit", want = "mana" },
+  { label = "Gift of the Wild", icon = 1126, names = { "Mark of the Wild", "Gift of the Wild" }, who = "DRUID", cast = "Mark of the Wild", want = "all" },
+  { label = "Blessing of Kings", icon = 20217, names = { "Blessing of Kings", "Greater Blessing of Kings" }, who = "PALADIN", cast = "Blessing of Kings", want = "all" },
+  { label = "Blessing of Wisdom", icon = 19742, names = { "Blessing of Wisdom", "Greater Blessing of Wisdom" }, who = "PALADIN", cast = "Blessing of Wisdom", want = "mana" },
+  { label = "Blessing of Might", icon = 19740, names = { "Blessing of Might", "Greater Blessing of Might" }, who = "PALADIN", cast = "Blessing of Might", want = "physical" },
+  { label = "Blessing of Salvation", icon = 1038, names = { "Blessing of Salvation", "Greater Blessing of Salvation" }, who = "PALADIN", cast = "Blessing of Salvation", want = "nottank" },
 }
 
 -- Your own class's self-buffs: shown only when you know one of the spells; click casts the first you know.

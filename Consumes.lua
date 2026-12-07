@@ -61,14 +61,17 @@ end
 ---------------------------------------------------------------------------
 -- Your buffs, read out of combat: name -> expiry, spellId -> expiry
 ---------------------------------------------------------------------------
+local auraIcon = {}   -- name -> icon of a buff you have now (last read)
 local function ReadAuras()
   local byName, byId = {}, {}
+  wipe(auraIcon)
   for i = 1, 60 do
     local name, spellId, expires
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
       local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
       if not a then break end
       name, spellId, expires = a.name, a.spellId, a.expirationTime
+      if name and a.icon and not Secret(name) and not Secret(a.icon) then auraIcon[name] = a.icon end
     elseif UnitBuff then
       local n, _, _, _, _, exp, _, _, _, sid = UnitBuff("player", i)
       if not n then break end
@@ -83,6 +86,18 @@ local function ReadAuras()
     end
   end
   return byName, byId
+end
+
+local function SpellIcon(spell)
+  if not spell then return nil end
+  if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(spell) end
+  return GetSpellTexture and GetSpellTexture(spell)
+end
+
+-- The icon of whichever of these buffs you have, else the spell's own icon.
+local function BuffIcon(names, fallback)
+  for _, n in ipairs(names or {}) do if auraIcon[n] then return auraIcon[n] end end
+  return SpellIcon(fallback) or 134400
 end
 
 local function Known(spell)
@@ -177,7 +192,7 @@ local function BuildList()
       or (rb.want == "mana" and (class == "PALADIN" or class == "HUNTER" or class == "SHAMAN") )
       or (rb.want == "physical" and ns.PHYSICAL[spec or ""])
       or (rb.want == "nottank" and not ns.TANK[spec or ""])
-    if want then raid[#raid + 1] = { kind = "raid", label = rb.label, names = rb.names, who = rb.who, cast = rb.cast } end
+    if want then raid[#raid + 1] = { kind = "raid", label = rb.label, names = rb.names, who = rb.who, cast = rb.cast, icon = rb.icon } end
   end
   for _, key in ipairs({ "P", "X" }) do
     for _, id in ipairs(prof[key] or {}) do extra[#extra + 1] = id end
@@ -249,7 +264,8 @@ function ns.Evaluate()
       left = MaxLeft(byName, e.names)
       action = { type = "spell", spell = e.cast, unit = "player" }
     end
-    out[#out + 1] = { e = e, label = label, left = left, count = count, action = action, icon = e.id and ItemIcon(e.id) }
+    local icon = e.id and ItemIcon(e.id) or BuffIcon(e.names, e.cast)
+    out[#out + 1] = { e = e, label = label, left = left, count = count, action = action, icon = icon }
   end
   local _, class = UnitClass("player")
   local raidOut = {}
@@ -257,7 +273,7 @@ function ns.Evaluate()
     local left = MaxLeft(byName, e.names)
     local mine = (class == e.who) and Known(e.cast)
     local available = group[e.who] or false
-    raidOut[#raidOut + 1] = { e = e, label = e.label, left = left, available = available,
+    raidOut[#raidOut + 1] = { e = e, label = e.label, left = left, available = available, icon = BuffIcon(e.names, e.icon),
       action = mine and { type = "spell", spell = e.cast, unit = "player" } or nil, who = e.who }
   end
   return spec, out, raidOut, extra
@@ -321,15 +337,66 @@ local function Build()
   panel.raidTitle = Header(panel, "Raid Buffs")
   panel.extraTitle = Header(panel, "Extra")
   panel.spec = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  -- Shift-drag to move it; the offset from the character window is remembered (/rdc reset clears it)
+  panel:SetMovable(true)
+  panel:EnableMouse(true)
+  panel:RegisterForDrag("LeftButton")
+  panel:SetClampedToScreen(true)
+  panel:SetScript("OnDragStart", function(self)
+    if IsShiftKeyDown() and not InCombat() then self:StartMoving(); self.moving = true end
+  end)
+  panel:SetScript("OnDragStop", function(self)
+    if not self.moving then return end
+    self.moving = false
+    self:StopMovingOrSizing()
+    if baseX and self:GetLeft() and self:GetTop() then
+      db.dx, db.dy = self:GetLeft() - baseX, self:GetTop() - baseY
+    end
+  end)
   panel:Hide()
   for i = 1, MAX_ROWS do rows[i] = NewRow(i); rows[i]:Hide() end
 end
 
+-- Beside the character window: right of whatever part of it reaches furthest right. Forever's
+-- character window draws its stats panel, border and close button past CharacterFrame's own edge
+-- (Gary 7 Dec: the panel sat on top of them), so its shown children are measured too.
+local GAP = 6
+-- The side tabs (Statistics...) hang off a child of a child, so look three levels down.
+local function RightEdge(frame)
+  local right, top = frame:GetRight(), frame:GetTop()
+  if not right or not top then return nil end
+  local scale = frame:GetEffectiveScale() or 1
+  right, top = right * scale, top * scale
+  local limit = right + 600 * scale
+  local function scan(f, depth)
+    if depth > 3 then return end
+    for _, child in ipairs({ f:GetChildren() }) do
+      if child ~= panel and child.IsVisible and child:IsVisible() and child.GetRight then
+        local r = child:GetRight()
+        local cs = child.GetEffectiveScale and child:GetEffectiveScale() or scale
+        if r and r * cs > right and r * cs < limit then right = r * cs end
+        scan(child, depth + 1)
+      end
+    end
+  end
+  scan(frame, 1)
+  return right, top
+end
+
+local baseX, baseY
 local function Place()
   panel:ClearAllPoints()
   local anchor = CharacterFrame
   if anchor and anchor:IsShown() then
-    panel:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 2, -12)
+    local right, top = RightEdge(anchor)
+    local ui = UIParent:GetEffectiveScale() or 1
+    if right and top then
+      baseX, baseY = right / ui + GAP, top / ui
+      -- plus wherever you Shift-dragged it to, kept as an offset from the character window
+      panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", baseX + (db.dx or 0), baseY + (db.dy or 0))
+    else
+      panel:SetPoint("TOPLEFT", anchor, "TOPRIGHT", GAP, 0)
+    end
   else
     panel:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
   end
@@ -371,7 +438,8 @@ function ns.Refresh()
     local low = s.left and s.left ~= math.huge and s.left < REFRESH_SOON
     local countText = s.count and (" |cff999999x" .. s.count .. "|r") or ""
     local color = missing and ((s.count == 0) and GREY or RED) or WHITE
-    Paint(b, (s.label or "?") .. countText, color, missing and "missing" or Fmt(s.left), missing and color or (low and GOLD or GREEN), s.icon or (s.e.kind == "self" and 136058))
+    Paint(b, (s.label or "?") .. countText, color, missing and "missing" or Fmt(s.left), missing and color or (low and GOLD or GREEN), s.icon)
+    b.icon:SetDesaturated(false)
     b.itemId = s.e.id
     local canUse = (missing or low) and (s.count == nil or s.count > 0)
     SetAction(b, canUse and s.action or nil)
@@ -393,7 +461,8 @@ function ns.Refresh()
     else
       color, timeText = GREY, "no " .. s.who:lower()
     end
-    Paint(b, s.label, color, timeText, s.left and ((s.left < REFRESH_SOON) and GOLD or GREEN) or color, 136085)
+    Paint(b, s.label, color, timeText, s.left and ((s.left < REFRESH_SOON) and GOLD or GREEN) or color, s.icon)
+    b.icon:SetDesaturated(not s.left)
     b.itemId = nil
     SetAction(b, (not s.left or s.left < REFRESH_SOON) and s.action or nil)
     b.tip = { title = s.label, lines = { s.action and (not s.left) and { "Click to cast it on yourself.", 0.3, 1, 0.3 } or nil } }
@@ -528,11 +597,16 @@ SlashCmdList.RUBBERDINGHYCONSUMES = function(msg)
     if cmd == "add" then list[#list + 1] = id end
     Print((cmd == "add" and "added " or "removed ") .. (ItemName(id) or id) .. " for " .. key)
     Queue()
+  elseif cmd == "reset" then
+    db.dx, db.dy = nil, nil
+    Print("panel back beside the character window")
+    if panel:IsShown() then Show() end
   elseif cmd == "auto" then
     db.auto = (db.auto == false)
     Print("open with the character window: " .. (db.auto ~= false and "on" or "off"))
   else
     Print("/rdc - show/hide | /rdc spec <name|auto> - which sim's list (now " .. tostring(spec) .. ")"
-      .. " | /rdc add / remove [item] - your own extra items | /rdc auto - open with the character window on/off")
+      .. " | /rdc add / remove [item] - your own extra items | /rdc auto - open with the character window on/off"
+      .. " | Shift-drag the panel to move it, /rdc reset to put it back")
   end
 end
