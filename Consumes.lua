@@ -161,11 +161,40 @@ end
 ---------------------------------------------------------------------------
 -- The checklist for your spec: { kind, id/names, label, ... }
 ---------------------------------------------------------------------------
-local function BuildList()
+-- Hidden lines (right-click a line, Gary 7 Dec: "add a way to hide items I don't use"), per spec:
+-- db.hidden[spec][key]. A key names the line: an item, a group, a weapon slot's item, a buff, an Extra icon.
+function ns.EntryKey(e)
+  if e.kind == "any" or e.kind == "anyequip" then return "g:" .. e.label end
+  if e.kind == "self" or e.kind == "raid" then return "b:" .. e.label end
+  if e.kind == "extra" then return "x:" .. e.id end
+  return "i:" .. tostring(e.id)
+end
+
+local function Hidden(spec, e)
+  local h = db and db.hidden and db.hidden[spec or "none"]
+  return h and h[ns.EntryKey(e)] or false
+end
+
+ns.IsHidden = Hidden
+function ns.Unhide(spec, e)
+  local h = db and db.hidden and db.hidden[spec or "none"]
+  if h then h[ns.EntryKey(e)] = nil end
+end
+
+function ns.Hide(spec, e, label)
+  db.hidden = db.hidden or {}
+  local key = spec or "none"
+  db.hidden[key] = db.hidden[key] or {}
+  db.hidden[key][ns.EntryKey(e)] = label or true
+end
+
+-- all = true: every line, hidden ones too (the settings window lists them with tick boxes)
+local function BuildList(all)
   local spec, class = ns.Spec()
   local prof = spec and ns.PROFILES[spec] or {}
   local list, extra = {}, {}
-  local function add(e) list[#list + 1] = e end
+  local function shown(e) return all or not Hidden(spec, e) end
+  local function add(e) if shown(e) then list[#list + 1] = e end end
   -- buffs: flask & elixirs, food, other buffs, holiday, plus anything you added
   -- an entry is an item ID, or { label = "...", any = { ids } } = any one of these counts (the guides'
   -- "pick the cheapest" elixirs: they don't stack with each other)
@@ -208,7 +237,8 @@ local function BuildList()
     if not sb.specs or sb.specs[spec] then
       local cast
       for _, n in ipairs(sb.names) do if Known(n) then cast = n; break end end
-      if cast then raid[#raid + 1] = { kind = "self", label = sb.label, names = sb.names, cast = cast } end
+      local e = { kind = "self", label = sb.label, names = sb.names, cast = cast }
+      if cast and shown(e) then raid[#raid + 1] = e end
     end
   end
   for _, rb in ipairs(ns.RAID_BUFFS) do
@@ -217,10 +247,13 @@ local function BuildList()
       or (rb.want == "mana" and (class == "PALADIN" or class == "HUNTER" or class == "SHAMAN") )
       or (rb.want == "physical" and ns.PHYSICAL[spec or ""])
       or (rb.want == "nottank" and not ns.TANK[spec or ""])
-    if want then raid[#raid + 1] = { kind = "raid", label = rb.label, names = rb.names, who = rb.who, casts = rb.casts, icon = rb.icon } end
+    local e = { kind = "raid", label = rb.label, names = rb.names, who = rb.who, casts = rb.casts, icon = rb.icon }
+    if want and shown(e) then raid[#raid + 1] = e end
   end
   for _, key in ipairs({ "P", "X" }) do
-    for _, id in ipairs(prof[key] or {}) do extra[#extra + 1] = id end
+    for _, id in ipairs(prof[key] or {}) do
+      if shown({ kind = "extra", id = id }) then extra[#extra + 1] = id end
+    end
   end
   return spec, list, raid, extra
 end
@@ -375,6 +408,7 @@ local function SpecTitle(spec)
   return (SPEC_NAMES[sp] or cap(sp)) .. " " .. cap(class)
 end
 
+local HideLine        -- defined below, used by the rows' right-click
 local function NewRow(i)
   local b = CreateFrame("Button", "RubberDinghyConsumesRow" .. i, panel, "SecureActionButtonTemplate")
   b:SetSize(WIDTH - 16, ROW_H)
@@ -404,13 +438,30 @@ local function NewRow(i)
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- right-click: hide this line (on release, so it fires once)
+  b:HookScript("PostClick", function(self, button, down)
+    if button == "RightButton" and not down then HideLine(self.entry, self.hideLabel) end
+  end)
   return b
 end
 
+-- The action goes on the LEFT button only ("type1"), so a right-click never uses anything: it hides
+-- the line instead (OnHideClick).
 local function SetAction(b, action)
-  b:SetAttribute("type", nil); b:SetAttribute("item", nil); b:SetAttribute("spell", nil)
+  b:SetAttribute("type", nil); b:SetAttribute("type1", nil); b:SetAttribute("item", nil); b:SetAttribute("spell", nil)
   b:SetAttribute("unit", nil); b:SetAttribute("macrotext", nil)
-  if action then for k, v in pairs(action) do b:SetAttribute(k, v) end end
+  if action then
+    for k, v in pairs(action) do b:SetAttribute(k == "type" and "type1" or k, v) end
+  end
+end
+
+HideLine = function(e, label)
+  if not e or InCombat() then return end
+  local spec = ns.lastSpec
+  ns.Hide(spec, e, label)
+  Print(("hid %s for %s. /rdc unhide brings everything back."):format(label or "that line", SpecTitle(spec)))
+  GameTooltip:Hide()
+  ns.Refresh()
 end
 
 local TOP = -10        -- where the content starts; lower when the panel has a title bar
@@ -570,7 +621,9 @@ function ns.Refresh()
     elseif missing and s.count == 0 then
       lines[#lines + 1] = { "None in your bags.", 1, 0.3, 0.3 }
     end
+    lines[#lines + 1] = { "Right-click: hide this line", 0.6, 0.6, 0.6 }
     b.tip = { title = s.label, lines = lines }
+    b.entry, b.hideLabel = s.e, s.label
   end
   y = y - 6
   header(panel.raidTitle)
@@ -589,7 +642,11 @@ function ns.Refresh()
     b.itemId = nil
     -- a buff you can cast: always clickable, to put it up or refresh it (Gary 7 Dec)
     SetAction(b, s.action)
-    b.tip = { title = s.label, lines = { s.action and { "Click to cast it on yourself.", 0.3, 1, 0.3 } or nil } }
+    local lines = {}
+    if s.action then lines[#lines + 1] = { "Click to cast " .. (s.castName or s.e.cast or "it") .. " on yourself.", 0.3, 1, 0.3 } end
+    lines[#lines + 1] = { "Right-click: hide this line", 0.6, 0.6, 0.6 }
+    b.tip = { title = s.label, lines = lines }
+    b.entry, b.hideLabel = s.e, s.label
   end
   for i = used + 1, #rows do rows[i]:Hide(); SetAction(rows[i], nil) end
   -- Extra: potions and explosives you carry
@@ -606,8 +663,15 @@ function ns.Refresh()
         t.count = t:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
         t.count:SetPoint("BOTTOMRIGHT", 2, -2)
         t:EnableMouse(true)
-        t:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetItemByID(self.id); GameTooltip:Show() end)
+        t:SetScript("OnEnter", function(self)
+          GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetItemByID(self.id)
+          GameTooltip:AddLine("Right-click: hide this icon", 0.6, 0.6, 0.6)
+          GameTooltip:Show()
+        end)
         t:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        t:SetScript("OnMouseUp", function(self, button)
+          if button == "RightButton" then HideLine({ kind = "extra", id = self.id }, ItemName(self.id)) end
+        end)
         extras[i] = t
       end
       t.id = id
@@ -650,6 +714,13 @@ local function Hide()
   panel:Hide()
 end
 
+-- the minimap button and /rdc: open or close it without the character window
+function ns.Toggle()
+  if not panel then return end
+  if InCombat() then Print("not in combat - your buffs can't be read until it ends."); return end
+  if panel:IsShown() then Hide() else Show() end
+end
+
 ---------------------------------------------------------------------------
 -- Events and commands
 ---------------------------------------------------------------------------
@@ -666,13 +737,17 @@ local queued = false
 local function Queue()
   if queued then return end
   queued = true
-  C_Timer.After(0.25, function() queued = false; ns.Refresh() end)
+  C_Timer.After(0.25, function() queued = false; ns.Refresh(); if ns.SettingsRefresh then ns.SettingsRefresh() end end)
 end
+-- for the settings window (Settings.lua)
+ns.BuildList, ns.SpecTitle, ns.ItemName, ns.ItemIcon, ns.Print, ns.Queue = BuildList, SpecTitle, ItemName, ItemIcon, Print, Queue
+ns.Db = function() return db end
 ev:SetScript("OnEvent", function(_, event, unit)
   if event == "PLAYER_LOGIN" then
     RubberDinghyConsumesDB = RubberDinghyConsumesDB or {}
     db = RubberDinghyConsumesDB
     Build()
+    if ns.MinimapInit then ns.MinimapInit(db) end
     if CharacterFrame then
       CharacterFrame:HookScript("OnShow", function() if db.auto ~= false then Show() end end)
       CharacterFrame:HookScript("OnHide", function() if db.auto ~= false then Hide() end end)
@@ -704,7 +779,7 @@ SlashCmdList.RUBBERDINGHYCONSUMES = function(msg)
   if not db then return end
   local spec = ns.Spec()
   if cmd == "" then
-    if panel:IsShown() then Hide() else Show() end
+    ns.Toggle()
   elseif cmd == "spec" then
     if rest == "" or rest == "auto" then
       db.spec = nil
@@ -730,6 +805,21 @@ SlashCmdList.RUBBERDINGHYCONSUMES = function(msg)
     if cmd == "add" then list[#list + 1] = id end
     Print((cmd == "add" and "added " or "removed ") .. (ItemName(id) or id) .. " for " .. key)
     Queue()
+  elseif cmd == "unhide" then
+    -- "/rdc unhide" = this spec's hidden lines back; "/rdc unhide all" = every spec's
+    if rest == "all" then db.hidden = nil else if db.hidden then db.hidden[spec or "none"] = nil end end
+    Print("hidden lines shown again" .. (rest == "all" and " (every spec)" or " for " .. SpecTitle(spec)))
+    Queue()
+  elseif cmd == "hidden" then
+    local h = db.hidden and db.hidden[spec or "none"]
+    local names = {}
+    for _, label in pairs(h or {}) do names[#names + 1] = (type(label) == "string") and label or "?" end
+    table.sort(names)
+    Print(#names == 0 and "nothing hidden for " .. SpecTitle(spec) or ("hidden for %s: %s"):format(SpecTitle(spec), table.concat(names, ", ")))
+  elseif cmd == "settings" or cmd == "config" or cmd == "options" then
+    if ns.SettingsToggle then ns.SettingsToggle() end
+  elseif cmd == "minimap" then
+    if ns.MinimapToggle then ns.MinimapToggle() end
   elseif cmd == "reset" then
     db.dx, db.dy = nil, nil
     Print("panel back beside the character window")
@@ -740,6 +830,8 @@ SlashCmdList.RUBBERDINGHYCONSUMES = function(msg)
   else
     Print("/rdc - show/hide | /rdc spec <name|auto> - which sim's list (now " .. tostring(spec) .. ")"
       .. " | /rdc add / remove [item] - your own extra items | /rdc auto - open with the character window on/off"
-      .. " | Shift-drag the panel to move it, /rdc reset to put it back")
+      .. " | Shift-drag the panel to move it, /rdc reset to put it back"
+      .. " | right-click a line to hide it: /rdc hidden lists them, /rdc unhide (all) brings them back"
+      .. " | /rdc minimap - show/hide the minimap button")
   end
 end

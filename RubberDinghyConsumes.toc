@@ -1,9 +1,16 @@
 ## Interface: 16001
 ## Title: Rubber Dinghy Consumes
-## Notes: Consumables and raid buffs checklist beside the character window, per spec (Wowhead Forever class guides). Click a missing one to use it. /rdc
-## Version: 0.2.0
+## Notes: Consumables and raid buffs checklist beside the character window, per spec (Wowhead Forever class guides). Click a missing one to use it, right-click to hide it. /rdc
+## Version: 0.3.0
 ## SavedVariablesPerCharacter: RubberDinghyConsumesDB
 ## IconTexture: Interface\Icons\INV_Potion_97
 
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
 Profiles.lua
 Consumes.lua
+Settings.lua
+Minimap.lua
