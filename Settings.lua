@@ -1,9 +1,9 @@
--- Rubber Dinghy Consumes - settings window (minimap button, left-click; or /rdc settings).
--- Gary 7 Dec: "minimap icon for settings, show/hide/add new consumes etc".
+-- Rubber Dinghy Consumes - settings window: /rdc. Everything is here (Gary 7 Dec: "I just want command,
+-- and to handle all show/hide settings in there").
 --   Spec: which guide's list to use (< > to pick, Auto = from your talents).
 --   Lines: every line of that spec's list with a tick box - untick to hide it, tick to show it again.
 --   Add an item: shift-click an item into the box (or type its item ID) and press Add.
---   Open with the character window / Minimap button switches.
+--   Open with the character window switch, Open checklist, Reset position.
 local ADDON, ns = ...
 
 local W, H, LINE_H = 360, 520, 20
@@ -74,7 +74,6 @@ function ns.SettingsRefresh()
   local spec, all = AllLines()
   frame.specText:SetText(ns.SpecTitle(spec) .. ((db.spec and "") or "  |cff999999(from your talents)|r"))
   frame.auto:SetChecked(db.auto ~= false)
-  frame.mini:SetChecked(not (db.minimap and db.minimap.hide))
   local y = 0
   for i, item in ipairs(all) do
     local l = lines[i] or NewLine(i)
@@ -152,13 +151,8 @@ local function Build()
   autoText:SetPoint("LEFT", frame.auto, "RIGHT", 2, 0)
   autoText:SetText("Open with the character window")
   frame.auto:SetScript("OnClick", function(self) ns.Db().auto = self:GetChecked() and true or false end)
-  frame.mini = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
-  frame.mini:SetPoint("TOPLEFT", 210, y)
-  frame.mini:SetSize(24, 24)
-  local miniText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  miniText:SetPoint("LEFT", frame.mini, "RIGHT", 2, 0)
-  miniText:SetText("Minimap button")
-  frame.mini:SetScript("OnClick", function() if ns.MinimapToggle then ns.MinimapToggle() end end)
+  -- the panel's Shift-drag offset back to zero (it sits beside the character window again)
+  Button(frame, "Reset position", 110, function() SlashCmdList.RUBBERDINGHYCONSUMES("reset") end):SetPoint("TOPLEFT", 232, y)
   y = y - 30
 
   local addLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
