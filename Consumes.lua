@@ -176,16 +176,15 @@ local function BuildList()
       end
     end
   end
-  -- your own self-buffs
+  -- buffs: your own self-buffs first (Gary 7 Dec: "armour is a buff"), then raid buffs your spec wants
+  local raid = {}
   for _, sb in ipairs(ns.SELF_BUFFS[class] or {}) do
     if not sb.specs or sb.specs[spec] then
       local cast
       for _, n in ipairs(sb.names) do if Known(n) then cast = n; break end end
-      if cast then add({ kind = "self", label = sb.label, names = sb.names, cast = cast }) end
+      if cast then raid[#raid + 1] = { kind = "self", label = sb.label, names = sb.names, cast = cast } end
     end
   end
-  -- raid buffs your spec wants
-  local raid = {}
   for _, rb in ipairs(ns.RAID_BUFFS) do
     local want = rb.want == "all"
       or (rb.want == "mana" and not ns.NO_MANA[class] and not ns.PHYSICAL[spec or ""])
@@ -271,8 +270,8 @@ function ns.Evaluate()
   local raidOut = {}
   for _, e in ipairs(raid) do
     local left = MaxLeft(byName, e.names)
-    local mine = (class == e.who) and Known(e.cast)
-    local available = group[e.who] or false
+    local mine = e.kind == "self" or ((class == e.who) and Known(e.cast))
+    local available = e.kind == "self" or group[e.who] or false
     raidOut[#raidOut + 1] = { e = e, label = e.label, left = left, available = available, icon = BuffIcon(e.names, e.icon),
       action = mine and { type = "spell", spell = e.cast, unit = "player" } or nil, who = e.who }
   end
@@ -334,7 +333,7 @@ local function Build()
     panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
   end
   panel.title = Header(panel, "Consumables")
-  panel.raidTitle = Header(panel, "Raid Buffs")
+  panel.raidTitle = Header(panel, "Buffs")
   panel.extraTitle = Header(panel, "Extra")
   panel.spec = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   -- Shift-drag to move it; the offset from the character window is remembered (/rdc reset clears it)
@@ -464,8 +463,9 @@ function ns.Refresh()
     Paint(b, s.label, color, timeText, s.left and ((s.left < REFRESH_SOON) and GOLD or GREEN) or color, s.icon)
     b.icon:SetDesaturated(not s.left)
     b.itemId = nil
-    SetAction(b, (not s.left or s.left < REFRESH_SOON) and s.action or nil)
-    b.tip = { title = s.label, lines = { s.action and (not s.left) and { "Click to cast it on yourself.", 0.3, 1, 0.3 } or nil } }
+    -- a buff you can cast: always clickable, to put it up or refresh it (Gary 7 Dec)
+    SetAction(b, s.action)
+    b.tip = { title = s.label, lines = { s.action and { "Click to cast it on yourself.", 0.3, 1, 0.3 } or nil } }
   end
   for i = used + 1, #rows do rows[i]:Hide(); SetAction(rows[i], nil) end
   -- Extra: potions and explosives you carry
@@ -505,15 +505,27 @@ function ns.Refresh()
   panel:SetHeight(-y + 8)
 end
 
+-- The click buttons are secure, so the panel can't be hidden by addon code in combat (Gary 7 Dec: it
+-- stayed up through a fight after he closed the character window). Blizzard's state driver can:
+-- while the panel is up it hides it the moment combat starts and brings it back after.
+local driven = false
 local function Show()
   if InCombat() then pending = true; return end
   Place()
+  if RegisterStateDriver and not driven then
+    RegisterStateDriver(panel, "visibility", "[combat] hide; show")
+    driven = true
+  end
   panel:Show()
   ns.Refresh()
 end
 
 local function Hide()
   if InCombat() then pending = true; return end
+  if UnregisterStateDriver and driven then
+    UnregisterStateDriver(panel, "visibility")
+    driven = false
+  end
   panel:Hide()
 end
 
@@ -550,10 +562,10 @@ ev:SetScript("OnEvent", function(_, event, unit)
   end
   if not panel then return end
   if event == "PLAYER_REGEN_ENABLED" then
-    if pending then
+    -- the state driver brings the panel back after combat: keep it only if the character window is open
+    if pending or driven then
       pending = false
-      if CharacterFrame and CharacterFrame:IsShown() and db.auto ~= false then Show()
-      elseif CharacterFrame and not CharacterFrame:IsShown() and db.auto ~= false then panel:Hide() end
+      if CharacterFrame and CharacterFrame:IsShown() and db.auto ~= false then Show() else Hide() end
     end
     return
   end
