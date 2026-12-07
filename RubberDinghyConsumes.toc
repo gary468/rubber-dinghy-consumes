@@ -4,6 +4,7 @@
 ## Version: @project-version@
 ## X-License: GPL-3.0-or-later
 ## X-Credits: Consumable lists from the WoW Forever class guides on Wowhead
+## X-Curse-Project-ID: 1859152
 ## SavedVariablesPerCharacter: RubberDinghyConsumesDB
 ## IconTexture: Interface\Icons\INV_Potion_97
 
