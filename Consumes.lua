@@ -5,7 +5,7 @@
 -- whose actions can't be changed while you fight.
 local ADDON, ns = ...
 
-local ROW_H, WIDTH, MAX_ROWS = 16, 230, 40
+local ROW_H, WIDTH, MAX_ROWS = 18, 250, 48
 local RED, GREEN, GREY, GOLD, WHITE = { 1, 0.25, 0.25 }, { 0.3, 1, 0.3 }, { 0.55, 0.55, 0.55 }, { 1, 0.82, 0 }, { 1, 1, 1 }
 local REFRESH_SOON = 5 * 60     -- a buff with less than this left is clickable again, to top it up
 local FOOD_SPELLS = { Food = true, Drink = true, ["Food & Drink"] = true, Refreshment = true }
@@ -144,6 +144,20 @@ local function HasWeapon(slot)
   return classID == 2       -- an off-hand weapon, not a shield or held-in-off-hand item
 end
 
+-- Sharpening stones are for blades, weightstones for blunt weapons; everything else (oils, poisons)
+-- goes on any weapon. Weapon subclasses: 0/1 axe, 4/5 mace, 6 polearm, 7/8 sword, 10 staff, 13 fist, 15 dagger.
+local BLUNT = { [4] = true, [5] = true, [10] = true, [13] = true }
+local BLADE = { [0] = true, [1] = true, [6] = true, [7] = true, [8] = true, [15] = true }
+local function FitsWeapon(id, slot)
+  local name = ItemName(id) or ""
+  local weapon = GetInventoryItemID and GetInventoryItemID("player", slot)
+  if not weapon or not (C_Item and C_Item.GetItemInfoInstant) then return true end
+  local _, _, _, _, _, _, sub = C_Item.GetItemInfoInstant(weapon)
+  if name:find("Sharpening Stone", 1, true) then return BLADE[sub] or sub == nil end
+  if name:find("Weightstone", 1, true) then return BLUNT[sub] or sub == nil end
+  return true
+end
+
 ---------------------------------------------------------------------------
 -- The checklist for your spec: { kind, id/names, label, ... }
 ---------------------------------------------------------------------------
@@ -153,8 +167,16 @@ local function BuildList()
   local list, extra = {}, {}
   local function add(e) list[#list + 1] = e end
   -- buffs: flask & elixirs, food, other buffs, holiday, plus anything you added
-  for _, key in ipairs({ "F", "D", "M", "H" }) do
-    for _, id in ipairs(prof[key] or {}) do add({ kind = "item", id = id, group = key }) end
+  -- an entry is an item ID, or { label = "...", any = { ids } } = any one of these counts (the guides'
+  -- "pick the cheapest" elixirs: they don't stack with each other)
+  for _, key in ipairs({ "F", "S", "D", "M", "H" }) do
+    for _, v in ipairs(prof[key] or {}) do
+      if type(v) == "table" then
+        add({ kind = "any", ids = v.any, label = v.label, group = key })
+      else
+        add({ kind = "item", id = v, group = key })
+      end
+    end
   end
   for _, id in ipairs((db and db.added and db.added[spec or "none"]) or {}) do add({ kind = "item", id = id, group = "A" }) end
   -- weapons: imbues (poisons, firestone) first, then stones/oils, one per hand
@@ -163,16 +185,20 @@ local function BuildList()
   local weaponItems = {}
   for _, id in ipairs(prof.I or {}) do weaponItems[#weaponItems + 1] = id end
   if #weaponItems == 0 then for _, id in ipairs(prof.O or {}) do weaponItems[#weaponItems + 1] = id end end
-  local h = 1
+  -- Spellstone / Firestone: held in the off hand, only one at a time -> one "any one of" line
+  local held = {}
+  for _, id in ipairs(weaponItems) do if Equippable(id) then held[#held + 1] = id end end
+  if #held == 1 then add({ kind = "equip", id = held[1] })
+  elseif #held > 1 then add({ kind = "anyequip", ids = held, label = "Held stone" }) end
+  -- oils, stones, poisons: one per hand; a sharpening stone only on a blade, a weightstone only on blunt
   for _, id in ipairs(weaponItems) do
-    if Equippable(id) then
-      add({ kind = "equip", id = id })
-    else
-      local slot = hands[h]
-      if slot and HasWeapon(slot) and not used[slot] then
-        used[slot] = true
-        add({ kind = "weapon", id = id, slot = slot })
-        h = h + 1
+    if not Equippable(id) then
+      for _, slot in ipairs(hands) do
+        if not used[slot] and HasWeapon(slot) and FitsWeapon(id, slot) then
+          used[slot] = true
+          add({ kind = "weapon", id = id, slot = slot })
+          break
+        end
       end
     end
   end
@@ -242,7 +268,36 @@ function ns.Evaluate()
   local out = {}
   for _, e in ipairs(list) do
     local label, left, action, count
-    if e.kind == "item" then
+    local options, icon
+    if e.kind == "anyequip" then
+      -- held stones: on when one is equipped; a click equips the first you carry
+      label, count, options = e.label, 0, {}
+      local useId, upId
+      for _, id in ipairs(e.ids) do
+        local n = ItemCount(id)
+        local on = IsEquippedItem and IsEquippedItem(id)
+        count = count + n
+        options[#options + 1] = { name = ItemName(id) or ("item " .. id), count = n, left = on and math.huge or nil }
+        if on then left, upId = math.huge, id end
+        if n > 0 and not useId then useId = id end
+      end
+      if useId then action = { type = "item", item = "item:" .. useId } end
+      icon = ItemIcon(upId or useId or e.ids[1])
+    elseif e.kind == "any" then
+      -- any one of these: up if any is up; a click uses the first one you carry (listed cheapest first)
+      label, count, options = e.label, 0, {}
+      local useId, upId
+      for _, id in ipairs(e.ids) do
+        local n = ItemCount(id)
+        local name, l = ItemState({ id = id }, byName, byId)
+        count = count + n
+        options[#options + 1] = { name = name, count = n, left = l }
+        if l and (not left or l > left) then left, upId = l, id end
+        if n > 0 and not useId then useId = id end
+      end
+      if useId then action = { type = "item", item = "item:" .. useId } end
+      icon = ItemIcon(upId or useId or e.ids[1])
+    elseif e.kind == "item" then
       label, left = ItemState(e, byName, byId)
       count = ItemCount(e.id)
       action = { type = "item", item = "item:" .. e.id }
@@ -263,8 +318,8 @@ function ns.Evaluate()
       left = MaxLeft(byName, e.names)
       action = { type = "spell", spell = e.cast, unit = "player" }
     end
-    local icon = e.id and ItemIcon(e.id) or BuffIcon(e.names, e.cast)
-    out[#out + 1] = { e = e, label = label, left = left, count = count, action = action, icon = icon }
+    icon = icon or (e.id and ItemIcon(e.id)) or BuffIcon(e.names, e.cast)
+    out[#out + 1] = { e = e, label = label, left = left, count = count, action = action, icon = icon, options = options }
   end
   local _, class = UnitClass("player")
   local raidOut = {}
@@ -289,10 +344,35 @@ end
 ---------------------------------------------------------------------------
 -- The panel
 ---------------------------------------------------------------------------
+-- Looks like Forever's character window (Gary 7 Dec: "more in line with the forever default ui"): its
+-- panel frame, the stats pane's section header bar ("General"), white header text and faint row stripes.
+-- Every piece of Blizzard art is checked first, with a plain fallback, so a missing atlas never errors.
+local function HasAtlas(a) return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(a) ~= nil end
+local HEADER_H = 22
+
 local function Header(parent, text)
-  local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  fs:SetText(text)
-  return fs
+  local h = CreateFrame("Frame", nil, parent)
+  h:SetSize(WIDTH - 16, HEADER_H)
+  h.bg = h:CreateTexture(nil, "BACKGROUND")
+  h.bg:SetAllPoints()
+  if HasAtlas("UI-Character-Info-Title") then
+    h.bg:SetAtlas("UI-Character-Info-Title")
+  else
+    h.bg:SetColorTexture(0.35, 0.27, 0.12, 0.6)
+  end
+  h.text = h:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  h.text:SetPoint("CENTER", 0, 0)
+  h.text:SetText(text)
+  return h
+end
+
+local SPEC_NAMES = { beastmastery = "Beast Mastery", feralcat = "Feral (cat)", feralbear = "Feral (bear)" }
+local function SpecTitle(spec)
+  if not spec then return "Consumables" end
+  local class, sp = spec:match("^(%a+)%.(%a+)$")
+  if not class then return spec end
+  local function cap(s) return s:sub(1, 1):upper() .. s:sub(2) end
+  return (SPEC_NAMES[sp] or cap(sp)) .. " " .. cap(class)
 end
 
 local function NewRow(i)
@@ -310,9 +390,12 @@ local function NewRow(i)
   b.time = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   b.time:SetPoint("RIGHT", 0, 0)
   b.time:SetJustifyH("RIGHT")
+  b.stripe = b:CreateTexture(nil, "BACKGROUND")
+  b.stripe:SetAllPoints()
+  b.stripe:SetColorTexture(1, 1, 1, 0.04)
   b.hl = b:CreateTexture(nil, "HIGHLIGHT")
   b.hl:SetAllPoints()
-  b.hl:SetColorTexture(1, 1, 1, 0.08)
+  b.hl:SetColorTexture(1, 0.82, 0, 0.12)
   b:SetScript("OnEnter", function(self)
     if not self.tip then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -330,16 +413,25 @@ local function SetAction(b, action)
   if action then for k, v in pairs(action) do b:SetAttribute(k, v) end end
 end
 
+local TOP = -10        -- where the content starts; lower when the panel has a title bar
 local function Build()
-  panel = CreateFrame("Frame", "RubberDinghyConsumes", UIParent, "BackdropTemplate")
+  -- the game's own panel frame (gold border + title bar, as the character window), else a plain backdrop
+  for _, tmpl in ipairs({ "DefaultPanelTemplate", "BasicFrameTemplateWithInset" }) do
+    local ok, f = pcall(CreateFrame, "Frame", "RubberDinghyConsumes", UIParent, tmpl)
+    if ok and f then panel = f; panel.templated = true; break end
+  end
+  if not panel then
+    panel = CreateFrame("Frame", "RubberDinghyConsumes", UIParent, "BackdropTemplate")
+    if panel.SetBackdrop then
+      panel:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+      panel:SetBackdropColor(0, 0, 0, 0.85)
+      panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+    end
+  end
+  if panel.templated then TOP = -30 end
   panel:SetWidth(WIDTH)
   panel:SetFrameStrata("HIGH")
-  if panel.SetBackdrop then
-    panel:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-      tile = true, tileSize = 16, edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
-    panel:SetBackdropColor(0, 0, 0, 0.85)
-    panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
-  end
   panel.title = Header(panel, "Consumables")
   panel.raidTitle = Header(panel, "Buffs")
   panel.extraTitle = Header(panel, "Extra")
@@ -422,13 +514,26 @@ function ns.Refresh()
   if not panel or not panel:IsShown() then return end
   if InCombat() then pending = true; return end
   local spec, list, raid, extra = ns.Evaluate()
-  local y, used = -10, 0
-  panel.spec:ClearAllPoints()
-  panel.spec:SetPoint("TOPRIGHT", -10, -11)
-  panel.spec:SetText(spec or "no profile")
-  panel.title:ClearAllPoints()
-  panel.title:SetPoint("TOPLEFT", 10, y)
-  y = y - 18
+  ns.lastSpec = spec
+  local y, used, stripe = TOP, 0, 0
+  -- the spec goes in the title bar ("Arcane Mage"), or top right without one
+  local title = SpecTitle(spec)
+  if panel.SetTitle then pcall(panel.SetTitle, panel, title); panel.spec:SetText("")
+  elseif panel.TitleText then panel.TitleText:SetText(title); panel.spec:SetText("")
+  elseif panel.TitleContainer and panel.TitleContainer.TitleText then panel.TitleContainer.TitleText:SetText(title); panel.spec:SetText("")
+  else
+    panel.spec:ClearAllPoints()
+    panel.spec:SetPoint("TOPRIGHT", -10, -11)
+    panel.spec:SetText(title)
+  end
+  local function header(h)
+    h:ClearAllPoints()
+    h:SetPoint("TOPLEFT", 8, y)
+    h:Show()
+    y = y - HEADER_H - 2
+    stripe = 0
+  end
+  header(panel.title)
   local function row()
     used = used + 1
     local b = rows[used]
@@ -436,6 +541,8 @@ function ns.Refresh()
     b:ClearAllPoints()
     b:SetPoint("TOPLEFT", 8, y)
     b:Show()
+    stripe = stripe + 1
+    b.stripe:SetShown(stripe % 2 == 1)
     y = y - ROW_H
     return b
   end
@@ -448,16 +555,25 @@ function ns.Refresh()
     Paint(b, (s.label or "?") .. countText, color, missing and "missing" or Fmt(s.left), missing and color or (low and GOLD or GREEN), s.icon)
     b.icon:SetDesaturated(false)
     b.itemId = s.e.id
-    local canUse = (missing or low) and (s.count == nil or s.count > 0)
+    local canUse = (missing or low) and (s.count == nil or s.count > 0) and s.action ~= nil
     SetAction(b, canUse and s.action or nil)
-    b.tip = { title = s.label, lines = {
-      canUse and { "Click to " .. ((s.e.kind == "self") and "cast it." or "use it."), 0.3, 1, 0.3 }
-        or (missing and s.count == 0 and { "None in your bags.", 1, 0.3, 0.3 } or nil) } }
+    local lines = {}
+    if s.options then
+      lines[#lines + 1] = { "Any one of these (they don't stack):", 0.8, 0.8, 0.8 }
+      for _, o in ipairs(s.options) do
+        lines[#lines + 1] = { string.format("  %s  x%d%s", o.name, o.count, o.left and ("  - up, " .. Fmt(o.left)) or ""),
+          o.left and 0.3 or 1, o.left and 1 or 1, o.left and 0.3 or 1 }
+      end
+    end
+    if canUse then
+      lines[#lines + 1] = { "Click to " .. ((s.e.kind == "self") and "cast it." or "use it."), 0.3, 1, 0.3 }
+    elseif missing and s.count == 0 then
+      lines[#lines + 1] = { "None in your bags.", 1, 0.3, 0.3 }
+    end
+    b.tip = { title = s.label, lines = lines }
   end
   y = y - 6
-  panel.raidTitle:ClearAllPoints()
-  panel.raidTitle:SetPoint("TOPLEFT", 10, y)
-  y = y - 18
+  header(panel.raidTitle)
   for _, s in ipairs(raid) do
     local b = row(); if not b then break end
     local color, timeText
@@ -480,10 +596,7 @@ function ns.Refresh()
   y = y - 6
   for _, t in ipairs(extras) do t:Hide() end
   if #extra > 0 then
-    panel.extraTitle:ClearAllPoints()
-    panel.extraTitle:SetPoint("TOPLEFT", 10, y)
-    panel.extraTitle:Show()
-    y = y - 18
+    header(panel.extraTitle)
     for i, id in ipairs(extra) do
       local t = extras[i]
       if not t then

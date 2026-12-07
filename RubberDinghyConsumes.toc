@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Rubber Dinghy Consumes
-## Notes: Consumables and raid buffs checklist beside the character window, per spec (WoWSims Forever defaults). Click a missing one to use it. /rdc
-## Version: 0.1.0
+## Notes: Consumables and raid buffs checklist beside the character window, per spec (Wowhead Forever class guides). Click a missing one to use it. /rdc
+## Version: 0.2.0
 ## SavedVariablesPerCharacter: RubberDinghyConsumesDB
 ## IconTexture: Interface\Icons\INV_Potion_97
 
