@@ -191,7 +191,7 @@ local function BuildList()
       or (rb.want == "mana" and (class == "PALADIN" or class == "HUNTER" or class == "SHAMAN") )
       or (rb.want == "physical" and ns.PHYSICAL[spec or ""])
       or (rb.want == "nottank" and not ns.TANK[spec or ""])
-    if want then raid[#raid + 1] = { kind = "raid", label = rb.label, names = rb.names, who = rb.who, cast = rb.cast, icon = rb.icon } end
+    if want then raid[#raid + 1] = { kind = "raid", label = rb.label, names = rb.names, who = rb.who, casts = rb.casts, icon = rb.icon } end
   end
   for _, key in ipairs({ "P", "X" }) do
     for _, id in ipairs(prof[key] or {}) do extra[#extra + 1] = id end
@@ -270,10 +270,18 @@ function ns.Evaluate()
   local raidOut = {}
   for _, e in ipairs(raid) do
     local left = MaxLeft(byName, e.names)
-    local mine = e.kind == "self" or ((class == e.who) and Known(e.cast))
+    -- what a click casts: the group version (Arcane Brilliance) when you know it and carry its
+    -- reagent, else the single one (Gary 7 Dec: "it should prio brilliance")
+    local cast = e.cast
+    if not cast and class == e.who then
+      for _, c in ipairs(e.casts or {}) do
+        if Known(c[1]) and (not c[2] or ItemCount(c[2]) > 0) then cast = c[1]; break end
+      end
+    end
+    local mine = e.kind == "self" or (cast ~= nil)
     local available = e.kind == "self" or group[e.who] or false
     raidOut[#raidOut + 1] = { e = e, label = e.label, left = left, available = available, icon = BuffIcon(e.names, e.icon),
-      action = mine and { type = "spell", spell = e.cast, unit = "player" } or nil, who = e.who }
+      action = mine and { type = "spell", spell = cast, unit = "player" } or nil, castName = cast, who = e.who }
   end
   return spec, out, raidOut, extra
 end
