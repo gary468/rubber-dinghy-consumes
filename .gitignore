@@ -1,0 +1,5 @@
+# Fetched at release time by the packager (.pkgmeta); a local copy is only for building by hand.
+Libs/
+# Local builds
+dist/
+*.zip
