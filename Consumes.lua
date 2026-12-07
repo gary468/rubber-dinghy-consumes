@@ -727,6 +727,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
     RubberDinghyConsumesDB = RubberDinghyConsumesDB or {}
     db = RubberDinghyConsumesDB
     Build()
+    if ns.MinimapInit then ns.MinimapInit(db) end
     if CharacterFrame then
       CharacterFrame:HookScript("OnShow", function() if db.auto ~= false then Show() end end)
       CharacterFrame:HookScript("OnHide", function() if db.auto ~= false then Hide() end end)

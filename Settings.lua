@@ -74,6 +74,7 @@ function ns.SettingsRefresh()
   local spec, all = AllLines()
   frame.specText:SetText(ns.SpecTitle(spec) .. ((db.spec and "") or "  |cff999999(from your talents)|r"))
   frame.auto:SetChecked(db.auto ~= false)
+  frame.mini:SetChecked(not (db.minimap and db.minimap.hide))
   local y = 0
   for i, item in ipairs(all) do
     local l = lines[i] or NewLine(i)
@@ -153,6 +154,15 @@ local function Build()
   frame.auto:SetScript("OnClick", function(self) ns.Db().auto = self:GetChecked() and true or false end)
   -- the panel's Shift-drag offset back to zero (it sits beside the character window again)
   Button(frame, "Reset position", 110, function() SlashCmdList.RUBBERDINGHYCONSUMES("reset") end):SetPoint("TOPLEFT", 232, y)
+  y = y - 26
+  -- the minimap button: left-click settings, right-click the checklist (Gary 7 Dec: "i still want the minimap button")
+  frame.mini = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+  frame.mini:SetPoint("TOPLEFT", 10, y)
+  frame.mini:SetSize(24, 24)
+  local miniText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  miniText:SetPoint("LEFT", frame.mini, "RIGHT", 2, 0)
+  miniText:SetText("Minimap button")
+  frame.mini:SetScript("OnClick", function() if ns.MinimapToggle then ns.MinimapToggle() end end)
   y = y - 30
 
   local addLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
