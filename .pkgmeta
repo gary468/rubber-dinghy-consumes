@@ -1,5 +1,10 @@
 package-as: RubberDinghyConsumes
 
+# The CurseForge/GitHub changelog comes from CHANGELOG.md, not the commit messages.
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
 # Libraries are fetched by the packager at release time, never committed.
 externals:
   Libs/LibStub:
